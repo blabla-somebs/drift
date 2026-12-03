@@ -1,0 +1,24 @@
+{
+  "identifier": "chrome",
+  "description": "Bundled browser chrome only. External pages have no capabilities.",
+  "webviews": [
+    "main"
+  ],
+  "permissions": [
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-is-maximized",
+    "core:window:allow-close",
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize",
+    "allow-page-show",
+    "allow-page-hide","allow-page-drop",
+    "allow-page-rect",
+    "allow-page-back",
+    "allow-page-forward",
+    "allow-page-reload",
+    "allow-page-state",
+    "allow-page-capture","allow-page-zoom",
+    "allow-import-bookmarks","allow-drift-update-info","allow-downloads-list","updater:allow-check","updater:allow-download-and-install","core:resources:allow-close"
+  ]
+}

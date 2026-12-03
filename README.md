@@ -1,17 +1,34 @@
 # Drift
 
-I’m building Drift because I wanted a Windows browser with less stuff around the page. You can put your tabs on the side or across the top, switch to a compact toolbar, and make the new tab page your own with a wallpaper and shortcuts.
+A small Windows browser built with Rust, Tauri, Svelte and WebView2. Put tabs across the top or along the side, keep the toolbar minimal, and make the new tab page your own.
 
-**[Download Drift for Windows](https://github.com/flereofc/drift/releases/latest)**
+[Download Drift for Windows](https://github.com/flereofc/drift/releases/latest)
 
-Under **Assets**, download the file ending in `x64-setup.exe` and run it. This build is for 64-bit Windows 11 and uses Microsoft Edge WebView2. The installer doesn’t have a Windows publisher certificate yet, so Windows may ask to scan it.
+Under **Assets**, download the file ending in `x64-setup.exe`. Drift targets 64-bit Windows with WebView2. The installer does not currently have a Windows publisher certificate. Drift verifies its in-app updates separately.
 
-## Updates
+## Use Drift
 
-On Drift 0.1.3 or newer, open **Settings → About → Check for updates**. If you’re still on 0.1.2, install the latest version from GitHub once to get in-app updates.
+- Right-click the active tab to scan a QR code, copy a clean link, or change page zoom. QR images are processed locally, and links do not open automatically.
+- Put two pages side by side or use Sleep Tab to unload a page. Drift restores your tab list and loads background tabs when selected.
+- Import bookmarks from an HTML export in **Settings → Shortcuts**. Check for updates in **Settings → About**.
 
-## Still in progress
+Drift is an early preview, not an audited daily browser.
 
-Drift is an early preview. Downloads from websites and restoring tabs after a restart aren’t supported yet. You can import a bookmarks HTML export from **Settings → Shortcuts**.
+## Build from source
 
-If something breaks, [open an issue](https://github.com/flereofc/drift/issues/new) and include your Drift version, what you clicked, and what happened.
+Install [Rust](https://www.rust-lang.org/tools/install), [Node.js](https://nodejs.org/), and the [Tauri Windows prerequisites](https://v2.tauri.app/start/prerequisites/). From PowerShell:
+
+```powershell
+npm.cmd ci
+./build.ps1
+node --test web/session.test.mjs web/page-tools.test.mjs
+```
+
+The executable is at `src-tauri/target/release/drift-browser.exe`. For an unsigned local installer:
+
+```powershell
+npm.cmd run tauri -- build --bundles nsis --target x86_64-pc-windows-msvc --config src-tauri/tauri.installer.conf.json
+```
+
+[Report a bug](https://github.com/flereofc/drift/issues/new) with your Drift version and steps to reproduce it.
+
