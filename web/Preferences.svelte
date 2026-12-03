@@ -16,7 +16,7 @@ export let dismiss:()=>void;
 export let updateImage:(event:Event,kind:'wallpaper'|'avatar'|'banner'|'shortcut')=>void;
 export let pinCount=0;
 const sections=[{name:'Appearance',icon:'appearance'},{name:'Shortcuts',icon:'grid'},{name:'Search',icon:'search'},{name:'Profile',icon:'profile'},{name:'About',icon:'info'}];
-const variations=[{key:'wallpaper',title:'Default wallpaper',hint:'Fogline artwork'},{key:'custom',title:'Custom image',hint:'Choose a photo from your computer.'},{key:'plain',title:'Plain',hint:'Solid dark background'}];
+const variations=[{key:'wallpaper',title:'Default wallpaper',hint:'Courtyard photo'},{key:'custom',title:'Custom image',hint:'Choose a photo from your computer.'},{key:'plain',title:'Plain',hint:'Solid dark background'}];
 </script>
 <section class="preferences" aria-label="Drift settings">
   <nav aria-label="Settings sections" class="pref-nav">
@@ -96,7 +96,7 @@ h2{font-size:13px;color:var(--settings-ink);font-weight:600;margin:26px 0 7px}
 .option-text strong,.setting-line strong{font-size:13px;font-weight:600;color:var(--settings-ink)}
 .option-text>span,.setting-line small{display:block;color:var(--settings-muted);font-size:12px;line-height:1.4}
 .sample{display:block;height:37px;border-radius:4px;overflow:hidden;background:#27292d;border:1px solid #3d4045}
-.sample.wallpaper{background:#22353f url('./fogline.svg') center/cover}
+.sample.wallpaper{background:#22353f url('./courtyard.png') center/cover}
 .sample.custom{background:#35383d}
 .sample.plain{background:#121315}
 .sample img,.banner img,.avatar img{width:100%;height:100%;object-fit:cover;display:block}

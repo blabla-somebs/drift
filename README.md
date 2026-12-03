@@ -32,3 +32,6 @@ npm.cmd run tauri -- build --bundles nsis --target x86_64-pc-windows-msvc --conf
 
 [Report a bug](https://github.com/flereofc/drift/issues/new) with your Drift version and steps to reproduce it.
 
+## License
+
+Drift's source code is MIT-licensed. The bundled courtyard wallpaper at web/courtyard.png is not covered by the MIT license; this repository does not grant separate rights to reuse that image.

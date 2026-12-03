@@ -620,7 +620,7 @@ main.website{overflow:hidden}
 .notice .text-button:hover{color:#fff}
 .home.scene{position:relative;isolation:isolate;background:#191b1e;color:#eef0f3;align-items:start}
 .scene.plain{background:#131416}
-.scene.fogline{background:#2a3b47 url('./fogline.svg') center/cover no-repeat}
+.scene.fogline{background:#2a3b47 url('./courtyard.png') center/cover no-repeat}
 .scene-background{position:absolute;z-index:-1;inset:0;pointer-events:none;background:rgba(10,12,15,.28)}
 .scene-background::after{content:"";position:absolute;inset:0;background:rgba(11,13,16,.28)}
 .scene-background img{width:100%;height:100%;object-fit:cover;display:block;opacity:1}
