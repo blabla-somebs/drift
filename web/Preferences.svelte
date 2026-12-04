@@ -1,5 +1,6 @@
 <script lang="ts">
 import {tick} from 'svelte';
+import {fade} from 'svelte/transition';
 import About from './About.svelte';
 import Icon from './Icon.svelte';
 import SelectMenu from './SelectMenu.svelte';
@@ -8,6 +9,7 @@ export let section='Appearance';
 export let layout:'side'|'top'='side';
 export let background='wallpaper';
 export let wallpaper='';
+export let wallpaperBlur=0;
 export let wallpaperAccent='hsl(220 4% 68%)';
 export let imageColors=false;
 export let profileName='';
@@ -24,7 +26,7 @@ export let pinCount=0;
 const sections=[{name:'Appearance',icon:'appearance'},{name:'Shortcuts',icon:'grid'},{name:'Search',icon:'search'},{name:'Profile',icon:'profile'},{name:'About',icon:'info'}];
 const sectionDescriptions:Record<string,string>={Appearance:'Change the look and feel of Drift.',Shortcuts:'Manage the sites saved on your new-tab page.',Search:'Choose how Drift searches the web.',Profile:'Personalize your browser profile.',About:'Drift version and update information.'};
 const settingSearch=[
-  {label:'Background',section:'Appearance',id:'setting-background',keywords:'wallpaper image photo plain custom'},
+  {label:'Background',section:'Appearance',id:'setting-background',keywords:'wallpaper image photo plain custom blur'},
   {label:'Tabs',section:'Appearance',id:'setting-tabs',keywords:'side top layout'},
   {label:'Toolbar',section:'Appearance',id:'setting-toolbar',keywords:'minimal standard'},
   {label:'Toolbar spacing',section:'Appearance',id:'setting-density',keywords:'compact comfortable density'},
@@ -65,7 +67,7 @@ const accentOptions=[{label:'Graphite',value:'graphite',swatch:'#b1b3b7'},{label
     {#if section!=='About'}<header><h1>{section}</h1><p>{sectionDescriptions[section]}</p></header>{/if}
     {#if section==='Appearance'}
       <h2 id="setting-background">Background</h2>
-      <div class="pref-group">
+      <div class="pref-group" transition:fade={{duration:150}}>
         {#each variations as v}
           <button class="option" on:click={()=>background=v.key} aria-pressed={background===v.key}>
             <span class={'sample '+v.key}>{#if v.key==='custom'&&wallpaper}<img src={wallpaper} alt="" />{/if}</span>
@@ -73,7 +75,8 @@ const accentOptions=[{label:'Graphite',value:'graphite',swatch:'#b1b3b7'},{label
             <span class:checked={background===v.key} class="radio" aria-hidden="true"></span>
           </button>
         {/each}
-        {#if background==='custom'}<label class="file-button">Choose background<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" on:change={(e)=>updateImage(e,'wallpaper')} /></label>{/if}
+        {#if background==='custom'}<label class="file-button" transition:fade={{duration:140}}>Choose background<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" on:change={(e)=>updateImage(e,'wallpaper')} /></label>{/if}
+        {#if background==='custom'}<label class="blur-control" for="wallpaper-blur" transition:fade={{duration:140}}><span><strong>Background blur</strong><output for="wallpaper-blur">{wallpaperBlur}px</output></span><input id="wallpaper-blur" type="range" min="0" max="20" step="1" bind:value={wallpaperBlur} style:--blur-progress={`${wallpaperBlur/20*100}%`} disabled={!wallpaper} aria-label="Background blur" /></label>{/if}
       </div>
       <h2>Layout</h2>
       <div class="pref-group">
@@ -84,23 +87,23 @@ const accentOptions=[{label:'Graphite',value:'graphite',swatch:'#b1b3b7'},{label
         <div class="setting-line palette-row" id="setting-wallpaper-colors"><span class="setting-label"><Icon name="image" size={16}/><span><strong>Wallpaper colors</strong><small>{background==='custom'&&wallpaper?'Tint Drift to match your image.':'Choose a custom image to use its colors.'}</small></span></span><span class="palette-swatch" style:background={wallpaperAccent} aria-hidden="true"></span><button class="palette-toggle" role="switch" aria-label="Use wallpaper color palette" aria-checked={imageColors} disabled={background!=='custom'||!wallpaper} on:click={()=>imageColors=!imageColors}><span class="switch-thumb" aria-hidden="true"></span></button></div>
       </div>
     {:else if section==='Shortcuts'}
-      <div class="pref-group">
+      <div class="pref-group" transition:fade={{duration:150}}>
         <div class="setting-line" id="setting-shortcuts"><span><strong>Saved sites</strong><small>{pinCount} {pinCount===1?'shortcut':'shortcuts'} on your new-tab page</small></span></div>
         <div class="setting-line"><span><strong>Import bookmarks</strong><small>Choose an HTML export from another browser.</small></span><button class="secondary" on:click={importPins}>Import</button></div>
       </div>
     {:else if section==='About'}
       <About />
     {:else if section==='Search'}
-      <div class="pref-group"><div class="setting-line" id="setting-engine"><span><strong>Default search engine</strong><small>Used in the address bar and on new tabs.</small></span><SelectMenu label="Default search engine" bind:value={engine} options={searchEngines}/></div></div>
+      <div class="pref-group" transition:fade={{duration:150}}><div class="setting-line" id="setting-engine"><span><strong>Default search engine</strong><small>Used in the address bar and on new tabs.</small></span><SelectMenu label="Default search engine" bind:value={engine} options={searchEngines}/></div></div>
     {:else}
-      <div class="profile-card">
+      <div class="profile-card" transition:fade={{duration:150}}>
         <div class="banner">{#if banner}<img src={banner} alt="Profile banner"/>{/if}</div>
         <div class="profile-id"><div class="avatar">{#if avatar}<img src={avatar} alt=""/>{:else}{(profileName.trim().slice(0,1)||'D').toUpperCase()}{/if}</div><strong>{profileName.trim()||'Drift profile'}</strong></div>
       </div>
-      <div class="pref-group profile-fields" id="setting-profile">
+      <div class="pref-group profile-fields" id="setting-profile" transition:fade={{duration:150}}>
         <label class="setting-line"><span>Display name</span><input type="text" maxlength="40" placeholder="Drift profile" bind:value={profileName}/></label>
-        <div class="setting-line"><span>Profile picture</span><div class="image-actions">{#if avatar}<button class="secondary" on:click={()=>avatar=''}>Reset</button>{/if}<label class="file-button">Choose image<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" aria-label="Choose profile picture" on:change={(e)=>updateImage(e,'avatar')} /></label></div></div>
-        <div class="setting-line"><span>Profile banner</span><div class="image-actions">{#if banner}<button class="secondary" on:click={()=>banner=''}>Reset</button>{/if}<label class="file-button">Choose image<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" aria-label="Choose profile banner" on:change={(e)=>updateImage(e,'banner')} /></label></div></div>
+        <div class="setting-line"><span>Profile picture</span><div class="image-actions">{#if avatar}<button class="secondary" transition:fade={{duration:130}} on:click={()=>avatar=''}>Reset</button>{/if}<label class="file-button">Choose image<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" aria-label="Choose profile picture" on:change={(e)=>updateImage(e,'avatar')} /></label></div></div>
+        <div class="setting-line"><span>Profile banner</span><div class="image-actions">{#if banner}<button class="secondary" transition:fade={{duration:130}} on:click={()=>banner=''}>Reset</button>{/if}<label class="file-button">Choose image<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" aria-label="Choose profile banner" on:change={(e)=>updateImage(e,'banner')} /></label></div></div>
       </div>
     {/if}
   </div>
@@ -140,6 +143,19 @@ h2{color:var(--settings-ink)}
 .setting-line small{margin-top:3px}
 .setting-line input:not([type=file]){max-width:48%;min-width:130px}
 .file-button,.secondary{position:relative;display:inline-flex;align-items:center;cursor:pointer;white-space:nowrap;transition:background-color 120ms ease-out}
+.blur-control{display:grid;gap:8px;padding:8px 0 2px;color:var(--settings-ink)}
+.blur-control>span{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.blur-control output{color:var(--settings-muted);font-variant-numeric:tabular-nums}
+.blur-control input{appearance:none;-webkit-appearance:none;width:100%;height:20px;margin:0;padding:0;border:0;border-radius:0;background:transparent;cursor:pointer}
+.blur-control input::-webkit-slider-runnable-track{height:4px;border-radius:4px;background:linear-gradient(to right,var(--settings-focus) 0%,var(--settings-focus) var(--blur-progress),var(--settings-control-hover) var(--blur-progress),var(--settings-control-hover) 100%)}
+.blur-control input::-moz-range-track{height:4px;border-radius:4px;background:var(--settings-control-hover)}
+.blur-control input::-moz-range-progress{height:4px;border-radius:4px;background:var(--settings-focus)}
+.blur-control input::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;margin-top:-5px;border:2px solid var(--settings-focus);border-radius:50%;background:var(--settings-card);box-shadow:0 1px 4px rgb(0 0 0/.35);transition:transform 120ms ease-out,background-color 120ms ease-out}
+.blur-control input::-moz-range-thumb{width:10px;height:10px;border:2px solid var(--settings-focus);border-radius:50%;background:var(--settings-card);box-shadow:0 1px 4px rgb(0 0 0/.35);transition:transform 120ms ease-out,background-color 120ms ease-out}
+.blur-control input:focus-visible{outline:none}
+.blur-control input:focus-visible::-webkit-slider-thumb{background:var(--settings-focus);transform:scale(1.12)}
+.blur-control input:focus-visible::-moz-range-thumb{background:var(--settings-focus);transform:scale(1.12)}
+.blur-control input:disabled{cursor:not-allowed;opacity:.5}
 .file-button input{position:absolute;opacity:0;inset:0;width:100%;cursor:pointer}
 .preferences :is(button,input):focus-visible,.file-button:focus-within{outline:2px solid var(--settings-focus);outline-offset:2px}
 .option:focus-visible{outline-offset:-3px}
@@ -200,5 +216,6 @@ h2{color:var(--settings-ink)}
 @media(max-width:740px){.preferences{grid-template-columns:188px minmax(0,1fr)}.pref-body{padding-inline:20px}}
 @media(max-width:580px){.preferences{grid-template-columns:52px minmax(0,1fr)}.pref-nav .pref-back{padding-inline:0;justify-content:center}.pref-nav .pref-back span{display:none}.pref-search{padding-inline:6px}.pref-search input{display:none}.pref-nav button{padding-inline:0;justify-content:center}.pref-nav button span{display:none}.pref-body{padding:18px 14px}.setting-line{gap:12px}.setting-line>span:first-child{min-width:90px}}
 @media(prefers-reduced-motion:reduce){.pref-nav button,.option,.sample,.file-button,.secondary,.palette-toggle,.switch-thumb{transition:none}}
+@media(forced-colors:active){.blur-control input::-webkit-slider-runnable-track,.blur-control input::-moz-range-track{background:CanvasText}.blur-control input::-moz-range-progress{background:Highlight}.blur-control input::-webkit-slider-thumb,.blur-control input::-moz-range-thumb{border-color:CanvasText;background:Canvas;box-shadow:none}.blur-control input:focus-visible::-webkit-slider-thumb,.blur-control input:focus-visible::-moz-range-thumb{background:Highlight}}
 
 </style>

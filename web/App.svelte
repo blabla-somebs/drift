@@ -1,6 +1,8 @@
 <script lang="ts">
 import {onMount,tick} from 'svelte';
+import {fade,fly,scale} from 'svelte/transition';
 import {invoke} from '@tauri-apps/api/core';
+import {listen,type UnlistenFn} from '@tauri-apps/api/event';
 import {getCurrentWindow} from '@tauri-apps/api/window';
 import Preferences from './Preferences.svelte';
 import Downloads from './Downloads.svelte';
@@ -9,7 +11,8 @@ import Tooltips from './Tooltips.svelte';
 import {searchEngines} from './searchEngines';
 import {cleanPageLink,scanLink} from './page-tools.mjs';
 import appIcon from './drift-icon.png';
-import {readSession,writeSession,rememberClosed,reopenTab,nextTabId,type ClosedTab,type SessionTab as Tab} from './session';
+import {readSession,writeSession,rememberClosed,reopenTab,nextTabId,type ClosedTab,type SessionTab} from './session';
+type Tab=SessionTab&{loading?:boolean;loadProgress?:number};
 type Pin={url:string;title:string;folder?:string[];icon?:string};
 type Layout='side'|'top';
 const native=typeof window!=='undefined'&&'__TAURI_INTERNALS__' in window;
@@ -26,21 +29,47 @@ async function captionAction(action:'minimize'|'maximize'|'close'){
 }
 let tabs:Tab[]=[{id:1,url:'',title:'New tab'}], current=1, next=2; let closed:ClosedTab[]=[];
 let layout:Layout='side', pins:Pin[]=[], address='', query='', panel='welcome', ready=false;
-let settingsSection='Appearance', background='wallpaper', wallpaper='', wallpaperAccent='hsl(220 4% 68%)', imageColors=false, profileName='', avatar='', banner='', engine='google', accent='graphite', density='comfortable', toolbar='standard', addressOpen=false, hydrated=false;
-let message='', busy=false, surface:HTMLElement, settingsSheet:HTMLElement, field:HTMLInputElement, pinTitle='',pinUrl='',pinIcon='';
+let settingsSection='Appearance', background='wallpaper', wallpaper='', wallpaperBlur=0, wallpaperAccent='hsl(220 4% 68%)', imageColors=false, profileName='', avatar='', banner='', engine='google', accent='graphite', density='comfortable', toolbar='standard', addressOpen=false, hydrated=false;
+let message='', busy=false, surface:HTMLElement, settingsSheet:HTMLElement, field:HTMLInputElement, pinTitle='',pinUrl='',pinIcon='', hoveredPin='';
 let queue=Promise.resolve(), version=0, observer:ResizeObserver, timer:ReturnType<typeof setInterval>;
+let pinHoverTimer:ReturnType<typeof setTimeout>;
+const faviconCache=new Map<string,string>(),titleCache=new Map<string,string>();
+const loadTimers=new Map<number,ReturnType<typeof setInterval>>(),loadFinishes=new Map<number,ReturnType<typeof setTimeout>>();
+function pageKey(value:string){try{const u=new URL(value);u.hash='';return u.toString();}catch{return ''}}
+function originKey(value:string){try{return new URL(value).origin;}catch{return ''}}
+function cacheMetadata(){try{
+ const raw=JSON.parse(localStorage.getItem('drift-page-metadata-v1')||'{}');
+ for(const [key,value] of Object.entries(raw.favicons||{}).slice(-256))if(originKey(key)===key&&valid(value))faviconCache.set(key,value as string);
+ for(const [key,value] of Object.entries(raw.titles||{}).slice(-256))if(pageKey(key)===key&&typeof value==='string'&&value.trim())titleCache.set(key,value.slice(0,256));
+}catch{}}
+function persistMetadata(){try{localStorage.setItem('drift-page-metadata-v1',JSON.stringify({favicons:Object.fromEntries([...faviconCache].slice(-256)),titles:Object.fromEntries([...titleCache].slice(-256))}));}catch{}}
+function cacheFavicon(pageUrl:string,iconUrl:string){const origin=originKey(pageUrl);if(!origin||!valid(iconUrl))return;faviconCache.delete(origin);faviconCache.set(origin,iconUrl);persistMetadata();}
+function cacheTitle(url:string,title:string){const key=pageKey(url),clean=title.trim().slice(0,256);if(!key||!clean)return;titleCache.delete(key);titleCache.set(key,clean);persistMetadata();}
+function startTabLoad(id:number,url:string){
+ clearInterval(loadTimers.get(id));clearTimeout(loadFinishes.get(id));
+ const cachedFavicon=faviconCache.get(originKey(url)),cachedTitle=titleCache.get(pageKey(url));
+ replaceTab(id,{url,title:cachedTitle||host(url),favicon:cachedFavicon||fallbackFavicon(url),loading:true,loadProgress:4});
+ const started=Date.now();loadTimers.set(id,setInterval(()=>{const elapsed=Date.now()-started;const progress=Math.min(88,4+Math.log1p(elapsed/420)*23);replaceTab(id,{loading:true,loadProgress:progress});},50));
+}
+function finishTabLoad(id:number){
+ clearInterval(loadTimers.get(id));loadTimers.delete(id);
+ replaceTab(id,{loading:false,loadProgress:100});
+ clearTimeout(loadFinishes.get(id));loadFinishes.set(id,setTimeout(()=>{replaceTab(id,{loadProgress:undefined});loadFinishes.delete(id);},260));
+}
 $: active=tabs.find(tab=>tab.id===current) ?? tabs[0];
 $: searchLabel=searchEngines.find(item=>item.value===engine)?.label??'Google';
 $: pinHost=pinUrl.trim()?host(/^[a-z][a-z0-9+.-]*:\/\//i.test(pinUrl.trim())?pinUrl.trim():'https://'+pinUrl.trim()):'shortcut.com';
-$: if(hydrated) persist({layout,pins,setup:ready,background,wallpaper,wallpaperAccent,imageColors,profileName,avatar,banner,engine,accent,density,toolbar});
+$: if(hydrated) persist({layout,pins,setup:ready,background,wallpaper,wallpaperBlur,wallpaperAccent,imageColors,profileName,avatar,banner,engine,accent,density,toolbar});
 $: if(hydrated) saveSession(tabs,current,closed);
 function saveSession(snapshot:Tab[],selected:number,recent:ClosedTab[]){try{writeSession(localStorage,snapshot,selected,recent);}catch{}}
 function flushSession(){if(hydrated)saveSession(tabs,current,closed);}
 function persist(prefs:object){try{localStorage.setItem("drift-settings-v1",JSON.stringify(prefs));}catch{message="There is not enough storage to save these settings.";}}
 onMount(()=>{
+ cacheMetadata();
  try{const raw=localStorage.getItem('drift-settings-v1');if(raw){const s=JSON.parse(raw);layout=s.layout==='top'?'top':'side';pins=Array.isArray(s.pins)?s.pins.filter((p:Pin)=>typeof p.title==='string'&&valid(p.url)):[];ready=s.setup===true;panel=ready?'':'welcome';
    if(['wallpaper','custom','plain'].includes(s.background)) background=s.background;
    wallpaper=typeof s.wallpaper==='string'&&s.wallpaper.startsWith('data:image/')?s.wallpaper:'';
+   wallpaperBlur=Number.isFinite(s.wallpaperBlur)?Math.max(0,Math.min(20,s.wallpaperBlur)):0;
    wallpaperAccent=typeof s.wallpaperAccent==='string'&&/^hsl\([\d.]+\s[\d.]+%\s[\d.]+%\)$/.test(s.wallpaperAccent)?s.wallpaperAccent:'hsl(220 4% 68%)';
    imageColors=s.imageColors===true;
    avatar=typeof s.avatar==='string'&&s.avatar.startsWith('data:image/')?s.avatar:'';
@@ -53,7 +82,7 @@ onMount(()=>{
  }}catch{}
  try{
    const restored=readSession(localStorage);
-   tabs=restored.tabs;current=restored.current;next=restored.next;closed=restored.closed;
+   tabs=restored.tabs.map(tab=>({...tab,favicon:tab.favicon||faviconCache.get(originKey(tab.url)),title:titleCache.get(pageKey(tab.url))||tab.title}));current=restored.current;next=restored.next;closed=restored.closed;
    address=tabs.find(t=>t.id===current)?.url??'';
  }catch{}
  hydrated=true;
@@ -63,15 +92,28 @@ onMount(()=>{
  if(native)timer=setInterval(async()=>{
    const a=active, v=version;if(!a?.url||a.sleeping||panel==='welcome'||busy||document.hidden)return;
    try{const s=await invoke<{url:string;title:string}>('page_state');if(version!==v||!valid(s.url))return;
-     if(s.url!==a.url||s.title&&s.title!==a.title){replaceTab(a.id,{url:s.url,title:s.title||host(s.url)});if(document.activeElement!==field)address=s.url;}
+     if(s.url!==a.url||s.title&&s.title!==a.title){const title=s.title||host(s.url);replaceTab(a.id,{url:s.url,title});if(s.title)cacheTitle(s.url,s.title);if(document.activeElement!==field)address=s.url;}
    }catch{}
  },900);
  window.addEventListener('drift-shortcut',nativeShortcut);
  window.addEventListener('drift-page-focus',focusPage);
  if(native)downloadTimer=setInterval(loadDownloads,550);
  window.addEventListener('pagehide',flushSession);
+ let stopLoad:UnlistenFn|undefined,stopFavicon:UnlistenFn|undefined;
+ if(native){
+   void listen<{tabId:number;url:string;loading:boolean}>('page-load-state',event=>{
+     const {tabId,url,loading}=event.payload;if(!valid(url)||!tabs.some(tab=>tab.id===tabId))return;
+     if(loading){startTabLoad(tabId,url);if(tabId===current&&document.activeElement!==field)address=url;}
+     else{const tab=tabs.find(item=>item.id===tabId);replaceTab(tabId,{url,title:titleCache.get(pageKey(url))||tab?.title||host(url)});finishTabLoad(tabId);if(tabId===current&&document.activeElement!==field)address=url;}
+   }).then(unlisten=>{stopLoad=unlisten;}).catch(()=>{});
+   void listen<{tabId:number;pageUrl:string;iconUrl:string}>('page-favicon',event=>{
+     const {tabId,pageUrl,iconUrl}=event.payload;if(!valid(pageUrl)||!valid(iconUrl))return;
+     cacheFavicon(pageUrl,iconUrl);
+     const key=originKey(pageUrl);for(const tab of tabs)if(originKey(tab.url)===key)replaceTab(tab.id,{favicon:iconUrl});
+   }).then(unlisten=>{stopFavicon=unlisten;}).catch(()=>{});
+ }
  if(ready&&address)sync(address,current);
- return()=>{window.removeEventListener('drift-shortcut',nativeShortcut);window.removeEventListener('pagehide',flushSession);window.removeEventListener('drift-page-focus',focusPage);observer.disconnect();cancelAnimationFrame(geometryFrame);clearTimeout(zoomTimer);if(timer)clearInterval(timer);if(downloadTimer)clearInterval(downloadTimer);};
+ return()=>{stopLoad?.();stopFavicon?.();for(const id of loadTimers.keys())clearInterval(loadTimers.get(id));for(const id of loadFinishes.keys())clearTimeout(loadFinishes.get(id));loadTimers.clear();loadFinishes.clear();window.removeEventListener('drift-shortcut',nativeShortcut);window.removeEventListener('pagehide',flushSession);window.removeEventListener('drift-page-focus',focusPage);observer.disconnect();cancelAnimationFrame(geometryFrame);clearTimeout(zoomTimer);if(timer)clearInterval(timer);if(downloadTimer)clearInterval(downloadTimer);};
 });
 function valid(url:unknown):url is string{try{if(typeof url!=='string')return false;const u=new URL(url);return /^https?:$/.test(u.protocol)&&!!u.hostname&&!u.username&&!u.password;}catch{return false}}
 function imageAccent(image:HTMLImageElement){
@@ -94,6 +136,23 @@ function imageAccent(image:HTMLImageElement){
  return `hsl(${Math.round(hue)} ${Math.round(saturation)}% ${Math.round(lightness)}%)`;
 }
 function host(url:string){try{return new URL(url).hostname.replace(/^www\./,'');}catch{return url;}}
+function addressParts(value:string){
+ try{
+  const url=new URL(value);if(!['http:','https:'].includes(url.protocol))return null;
+  return {http:url.protocol==='http:',protocol:url.protocol+'//',domain:url.host,tail:value.slice(value.indexOf(url.host)+url.host.length)};
+ }catch{return null;}
+}
+function shortcutFavicon(url:string){
+ try{
+  const site=new URL(url),day=Math.floor(Date.now()/86400000);
+  return `${site.origin}/favicon.ico?drift-day=${day}`;
+ }catch{return '';}
+}
+function fallbackFavicon(url:string){
+ try{return `${new URL(url).origin}/favicon.ico`;}catch{return undefined;}
+}
+function beginPinHover(url:string){clearTimeout(pinHoverTimer);pinHoverTimer=setTimeout(()=>{hoveredPin=url;},1750);}
+function endPinHover(url:string){clearTimeout(pinHoverTimer);if(hoveredPin===url)hoveredPin='';}
 function target(text:string){const input=text.trim();if(!input)return '';
  if(valid(input))return input;
  if(/^[a-z][a-z0-9+.-]*:\/\//i.test(input))return '';
@@ -239,6 +298,7 @@ function sync(addr='',id=current){
 }
 function dropPage(id:number){
  pendingNavigation.delete(id);
+ clearInterval(loadTimers.get(id));loadTimers.delete(id);clearTimeout(loadFinishes.get(id));loadFinishes.delete(id);
  if(native)queue=queue.catch(()=>{}).then(()=>invoke('page_drop',{tabId:id})).then(()=>{},report);
 }
 function selectTab(tab:Tab){if(tab.id===current&&!panel&&!tab.sleeping)return;if(tab.sleeping)replaceTab(tab.id,{sleeping:undefined});if(split&&!split.includes(tab.id))clearSplit();spotMenu=null;if(panel==="scan")scanSnapshot=null;current=tab.id;address=tab.url;panel='';message='';sync(tab.url,tab.id);}
@@ -264,7 +324,7 @@ function reopenClosed(){
  const tab=tabs.find(t=>t.id===state.current);if(tab)selectTab(tab);
 }
 function go(text:string){const u=target(text);if(!u){if(text.trim())message='Enter an HTTP or HTTPS address, or search the web.';return;}
- scanSnapshot=null;panel='';message='';query='';addressOpen=false;address=u;pendingNavigation.set(current,u);replaceTab(current,{url:u,title:host(u),sleeping:undefined});sync(u);
+ scanSnapshot=null;panel='';message='';query='';addressOpen=false;address=u;pendingNavigation.set(current,u);replaceTab(current,{sleeping:undefined});startTabLoad(current,u);sync(u);
 }
 function home(){scanSnapshot=null;clearSplit();dropPage(current);panel='';message='';address='';replaceTab(current,{url:'',title:'New tab',sleeping:undefined});sync();}
 function openPanel(name:string){
@@ -391,12 +451,11 @@ function keys(e:KeyboardEvent){
   {#if toolbar!=='minimal'||addressOpen}
   <header class="chrome">
     {#if toolbar!=='minimal'}
-    <button class="wordmark" on:click={home} aria-label="Drift home" title="Drift home"><img src={appIcon} alt="" aria-hidden="true"/></button>
     {@render navigation()}
     {/if}
-    <form class="address" on:submit|preventDefault={()=>go(address)}><svg width="14" height="14" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8" cy="8" r="4.8" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m12 12 4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><input aria-label="Address and search" placeholder="Search or enter an address" bind:value={address} bind:this={field}/><button type="button" class="pin-current" title="Pin this page" aria-label="Pin this page" disabled={!active.url||!!panel||pins.some(p=>p.url===active.url)} on:click={pinCurrent}><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.7 5.45 6.02.88-4.36 4.24 1.03 5.99L12 16.73l-5.39 2.83 1.03-5.99L3.28 9.33l6.02-.88z"/></svg></button></form>
+    <form class="address" on:submit|preventDefault={()=>go(address)}><svg width="14" height="14" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8" cy="8" r="4.8" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m12 12 4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span class="address-value">{#if addressParts(address)}{@const parts=addressParts(address)}{#if parts.http}<span class="address-http">{parts.protocol}</span>{/if}<span class="address-domain">{parts.domain}</span><span class="address-tail">{parts.tail}</span>{/if}<input aria-label="Address and search" placeholder="Search or enter an address" bind:value={address} bind:this={field}/></span><button type="button" class="pin-current" title="Pin this page" aria-label="Pin this page" disabled={!active.url||!!panel||pins.some(p=>p.url===active.url)} on:click={pinCurrent}><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.7 5.45 6.02.88-4.36 4.24 1.03 5.99L12 16.73l-5.39 2.83 1.03-5.99L3.28 9.33l6.02-.88z"/></svg></button></form>
     {#if toolbar!=='minimal'||active.url||panel==='welcome'}{@render profile()}{/if}
-    {#if native}{@render caption()}{/if}
+    {#if native&&layout==='side'}{@render caption()}{/if}
   </header>
   {/if}
   <aside class="tab-zone" aria-label="Tabs">
@@ -405,10 +464,10 @@ function keys(e:KeyboardEvent){
       <button class="compact-address" aria-label="Show address bar" title="Address (Ctrl+L)" on:click={toggleAddress}><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></svg></button>
     </div>{/if}
     {#if layout==='side'}<div class="rail-head"><span>Tabs</span><button aria-label="New tab" title="New tab (Ctrl+T)" on:click={newTab}><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>{#if toolbar==='minimal'&&!native&&!addressOpen&&(active.url||panel==='welcome')}{@render profile()}{/if}</div>{/if}
-    <div class="tabs">{#each tabs as tab (tab.id)}<div class="tab" class:active={current===tab.id} class:sleeping={!!tab.sleeping}><button class="tab-title" on:contextmenu={(e)=>showTabMenu(e,tab)} on:keydown={(e)=>{if(e.key==="ContextMenu"||(e.shiftKey&&e.key==="F10"))showTabMenu(e,tab);}} on:auxclick={(e)=>middleTab(e,tab.id)} on:mousedown={(e)=>{if(e.button===1)e.preventDefault();}} aria-current={current===tab.id?'page':undefined} title={tab.sleeping?tab.title+' (asleep)':tab.title} on:click={()=>selectTab(tab)}><span class="tab-icon" aria-hidden="true">{#if tab.sleeping}<svg class="icon" viewBox="0 0 24 24"><path d="M19.7 15.8a8.2 8.2 0 0 1-11.5-11A8.3 8.3 0 1 0 19.7 15.8Z"/></svg>{:else if tab.url}{host(tab.url).slice(0,1).toUpperCase()}{:else}<img src={appIcon} alt="" />{/if}</span><span>{tab.title}</span></button><button class="close" aria-label={'Close '+tab.title} on:click={()=>closeTab(tab.id)}><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>{/each}</div>
+    <div class="tabs">{#each tabs as tab (tab.id)}<div class="tab" role="group" aria-label={tab.title+' tab'} class:active={current===tab.id} class:sleeping={!!tab.sleeping} class:loading={!!tab.loading} style={`--load-progress:${tab.loadProgress??0}%`} on:contextmenu={(e)=>showTabMenu(e,tab)}><button class="tab-title" on:contextmenu={(e)=>{e.stopPropagation();showTabMenu(e,tab);}} on:keydown={(e)=>{if(e.key==="ContextMenu"||(e.shiftKey&&e.key==="F10"))showTabMenu(e,tab);}} on:auxclick={(e)=>middleTab(e,tab.id)} on:mousedown={(e)=>{if(e.button===1)e.preventDefault();}} aria-current={current===tab.id?'page':undefined} title={tab.sleeping?tab.title+' (asleep)':tab.title} on:click={()=>selectTab(tab)}><span class="tab-icon" class:loading={!!tab.loading} aria-hidden="true">{#if tab.sleeping}<svg class="icon" viewBox="0 0 24 24"><path d="M19.7 15.8a8.2 8.2 0 0 1-11.5-11A8.3 8.3 0 1 0 19.7 15.8Z"/></svg>{:else if tab.favicon}<img src={tab.favicon} alt="" on:error={()=>replaceTab(tab.id,{favicon:undefined})} />{:else if tab.url}{host(tab.url).slice(0,1).toUpperCase()}{:else}<img src={appIcon} alt="" />{/if}</span><span>{tab.title}</span></button><button class="close" aria-label={'Close '+tab.title} on:click={()=>closeTab(tab.id)}><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>{/each}</div>
     {#if layout==='top'}<button class="new-top" title="New tab (Ctrl+T)" aria-label="New tab" on:click={newTab}><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>{/if}
     {#if !native&&layout==='top'&&toolbar==='minimal'&&!addressOpen&&(active.url||panel==='welcome')}{@render profile()}{/if}
-    {#if native&&layout==='top'&&toolbar==='minimal'&&!addressOpen}{@render caption(!!active.url||panel==='welcome')}{/if}
+    {#if native&&layout==='top'}{@render caption(toolbar==='minimal'&&!addressOpen&&(!!active.url||panel==='welcome'))}{/if}
   </aside>
   {#if native&&layout==='side'&&toolbar==='minimal'&&!addressOpen}
   <div class="side-caption">{@render caption(!!active.url||panel==='welcome')}</div>
@@ -430,7 +489,7 @@ function keys(e:KeyboardEvent){
 
   <main bind:this={surface} class:website={!!active.url&&panel!=='welcome'}>
   {#if panel==='welcome'}
-    <section class="setup">
+    <section class="setup" transition:fade={{duration:180}}>
       <div class="setup-panel">
         <p class="setup-brand"><img src={appIcon} alt="" aria-hidden="true"/>Drift</p>
         <h1>Set up Drift</h1>
@@ -443,8 +502,8 @@ function keys(e:KeyboardEvent){
       </div>
     </section>
   {:else if !active.url}
-    <section class="home scene" class:fogline={background==='wallpaper'||background==='custom'&&!wallpaper} class:plain={background==='plain'}>
-      <div class="scene-background" aria-hidden="true">{#if background==='custom'&&wallpaper}<img src={wallpaper} alt=""/>{/if}</div>
+    <section class="home scene" class:fogline={background==='wallpaper'||background==='custom'&&!wallpaper} class:plain={background==='plain'} transition:fade={{duration:180}}>
+      <div class="scene-background" aria-hidden="true" style:--wallpaper-blur={`${wallpaperBlur}px`}>{#if background==='custom'&&wallpaper}<img src={wallpaper} alt=""/>{/if}</div>
       {#if toolbar==='minimal'}
       <div class="wallpaper-actions" role="group" aria-label="New tab controls">
         {@render profileButton()}
@@ -458,7 +517,7 @@ function keys(e:KeyboardEvent){
         <div class="home-brand" aria-label="Drift"><span>Drift</span></div>
         <form class="home-search" on:submit|preventDefault={()=>go(query)}><svg width="14" height="14" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8" cy="8" r="4.8" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m12 12 4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><input aria-label="Search or go to a site" bind:value={query} placeholder={'Search '+searchLabel+' or enter a URL'} /><button class:show-go={query.trim().length>0} title="Search" aria-label="Search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button></form>
         <div class="quick-grid" aria-label="Pinned sites">
-          {#each pins as p (p.url)}<div class="pin"><button class="pin-main" title={(p.folder?.join(' / ')||'')+' '+p.url} on:click={()=>go(p.url)}><b>{#if p.icon}<img src={p.icon} alt=""/>{:else}{host(p.url).slice(0,1).toUpperCase()}{/if}</b><span>{p.title}</span></button><button title="Remove shortcut" class="remove-pin" aria-label={'Unpin '+p.title} on:click={()=>pins=pins.filter(a=>a.url!==p.url)}><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>{/each}
+          {#each pins as p (p.url)}<div class="pin" role="group" aria-label={p.title+' shortcut'} class:remove-visible={hoveredPin===p.url} on:pointerenter={()=>beginPinHover(p.url)} on:pointerleave={()=>endPinHover(p.url)}><button class="pin-main" title={(p.folder?.join(' / ')||'')+' '+p.url} on:click={()=>go(p.url)}><b>{#if p.icon}<img src={p.icon} alt=""/>{:else}<img src={shortcutFavicon(p.url)} alt="" on:error={(event)=>{(event.currentTarget as HTMLImageElement).style.display='none';}}/><span class="pin-fallback">{host(p.url).slice(0,1).toUpperCase()}</span>{/if}</b><span>{p.title}</span></button><button title="Remove shortcut" class="remove-pin" aria-label={'Unpin '+p.title} on:click={()=>pins=pins.filter(a=>a.url!==p.url)}><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>{/each}
           <button class="quick-add" class:inline-add={pins.length>0} aria-label="Pin a site" title="Pin a site" on:click={()=>openPanel('pin')}><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>{#if !pins.length}<span>Pin a site</span>{/if}</button>
         </div>
       </div>
@@ -472,12 +531,12 @@ function keys(e:KeyboardEvent){
 <button class="split-divider" style:left={(splitRatio*100)+'%'} aria-label="Resize split view; use left and right arrows" on:pointerdown={resizeSplit} on:pointermove={resizeSplit} on:keydown={resizeByKey}></button>
 {/if}
   {#if panel==='settings'}
-<div class="main-overlay settings-overlay" class:over-site={!!active.url}><div class="settings-sheet" use:observeSheet bind:this={settingsSheet} tabindex="-1">
-    <Preferences bind:section={settingsSection} bind:layout bind:background bind:wallpaper bind:profileName bind:avatar bind:banner bind:engine bind:density bind:toolbar bind:accent bind:imageColors {wallpaperAccent} {importPins} {updateImage} pinCount={pins.length} dismiss={()=>ready?dismiss():openPanel('welcome')}/>
+<div class="main-overlay settings-overlay" class:over-site={!!active.url} transition:fade={{duration:170}}><div class="settings-sheet" transition:scale={{start:0.985,duration:190}} use:observeSheet bind:this={settingsSheet} tabindex="-1">
+    <Preferences bind:section={settingsSection} bind:layout bind:background bind:wallpaper bind:wallpaperBlur bind:profileName bind:avatar bind:banner bind:engine bind:density bind:toolbar bind:accent bind:imageColors {wallpaperAccent} {importPins} {updateImage} pinCount={pins.length} dismiss={()=>ready?dismiss():openPanel('welcome')}/>
   </div></div>
 {:else if panel==='pin'}
-<div class="main-overlay shortcut-overlay pin-overlay">
-    <section class="sheet shortcut-sheet">
+<div class="main-overlay shortcut-overlay pin-overlay" transition:fade={{duration:160}}>
+    <section class="sheet shortcut-sheet" transition:fly={{y:8,duration:180}}>
       <header class="sheet-head"><button class="icon-button" on:click={dismiss} aria-label="Back"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button><h1>Add shortcut</h1></header>
 
       <form class="shortcut-form" on:submit|preventDefault={addPin}>
@@ -493,17 +552,17 @@ function keys(e:KeyboardEvent){
     </section>
   </div>
 {:else if panel==='scan'}
-<div class="main-overlay shortcut-overlay" on:click={(e)=>{if(e.target===e.currentTarget)dismiss();}} role="presentation">
-  <section class="sheet shortcut-sheet qr-sheet">
+<div class="main-overlay shortcut-overlay" transition:fade={{duration:160}} on:click={(e)=>{if(e.target===e.currentTarget)dismiss();}} role="presentation">
+  <section class="sheet shortcut-sheet qr-sheet" transition:fly={{y:8,duration:180}}>
     {#if message}<p class="capture-message" role="status">{message}</p>{/if}
     <QrScanner snapshot={scanSnapshot} onOpen={openScannedLink} onClose={dismiss}/>
   </section>
 </div>
 {/if}
-  {#if message&&panel!=="scan"}<div class="notice" role="status">{message}<button class="text-button" aria-label="Dismiss message" on:click={()=>message=''}><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>{/if}
+  {#if message&&panel!=="scan"}<div class="notice" role="status" transition:fade={{duration:140}}>{message}<button class="text-button" aria-label="Dismiss message" on:click={()=>message=''}><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>{/if}
   </main>
   {#if panel==='downloads'}
-    <div class="downloads-sheet" bind:this={downloadsSheet} use:observeSheet tabindex="-1" style:left={downloadPosition.x+'px'} style:top={downloadPosition.y+'px'} style:--available={(Math.max(90,window.innerHeight-downloadPosition.y-12))+'px'}>
+    <div class="downloads-sheet" transition:fly={{y:-6,duration:150}} bind:this={downloadsSheet} use:observeSheet tabindex="-1" style:left={downloadPosition.x+'px'} style:top={downloadPosition.y+'px'} style:--available={(Math.max(90,window.innerHeight-downloadPosition.y-12))+'px'}>
       <Downloads entries={downloadEntries} onDismiss={dismiss}/>
     </div>
   {/if}
@@ -532,8 +591,6 @@ function keys(e:KeyboardEvent){
 .chrome button:hover:not(:disabled){background:#25282c}
 .rail-head button:hover,.new-top:hover{background:#25282c}
 .icon{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
-.wordmark{display:grid;place-items:center;width:30px;height:30px;padding:0;color:var(--accent);flex:none}
-.wordmark img{width:21px;height:18px}
 .navigation{display:flex;gap:1px}
 .navigation button,.address button{width:28px;height:28px;display:grid;place-items:center;color:#b2b6bd}
 .navigation button:disabled{opacity:.3}
@@ -542,6 +599,14 @@ function keys(e:KeyboardEvent){
 .address>svg{opacity:.65;flex:none}
 .address input{border:0;background:none;outline:none;min-width:45px;flex:1;height:28px;color:var(--ink);font-size:12.5px;padding:0}
 .address input::placeholder{color:#7d828a}
+.address-value{position:relative;display:flex;align-items:center;flex:1;min-width:45px;height:28px;overflow:hidden;white-space:pre}
+.address-value>span{pointer-events:none}
+.address-domain{color:var(--ink)}
+.address-tail{color:var(--quiet)}
+.address-http{color:#ef6262}
+.address-value input{position:absolute;inset:0;width:100%;height:28px;color:transparent!important;caret-color:transparent!important}
+.address:focus-within .address-value>span{visibility:hidden}
+.address:focus-within .address-value input{color:var(--ink)!important;caret-color:var(--accent)!important}
 .address input:focus-visible{outline:none}
 .address .pin-current{width:24px;height:24px;color:#9da2aa}
 .address .pin-current:not(:disabled):hover{background:#25282c;color:#d7dae0}
@@ -649,7 +714,7 @@ main.website{overflow:hidden}
 .scene.fogline{background:#2a3b47 url('./courtyard.png') center/cover no-repeat}
 .scene-background{position:absolute;z-index:-1;inset:0;pointer-events:none;background:rgba(10,12,15,.28)}
 .scene-background::after{content:"";position:absolute;inset:0;background:rgba(11,13,16,.28)}
-.scene-background img{width:100%;height:100%;object-fit:cover;display:block;opacity:1}
+.scene-background img{width:100%;height:100%;object-fit:cover;display:block;opacity:1;filter:blur(var(--wallpaper-blur,0px));transform:scale(1.04)}
 .scene.plain .scene-background{display:none}
 .scene .home-options{position:absolute;top:10px;right:10px;width:26px;height:26px;border:0;border-radius:5px;background:rgba(18,20,24,.62);color:#c8cdd4;opacity:.75;display:grid;place-items:center;transition:opacity .12s,background-color .12s}
 .scene .home-options:hover{opacity:1;background:rgba(30,33,38,.9)}
@@ -662,19 +727,20 @@ main.website{overflow:hidden}
 .scene .pin-main b{background:rgba(24,27,32,.82);border-color:rgba(255,255,255,.09);color:#eff2f5}
 .scene .pin-main:hover b{background:rgba(39,43,50,.9);border-color:rgba(255,255,255,.16)}
 .scene .remove-pin{background:rgba(22,25,30,.94);border-color:rgba(255,255,255,.15)}
-@media(max-width:680px){.browser{grid-template-columns:160px minmax(0,1fr)}.chrome{gap:4px;padding:0 6px}.wordmark{width:28px}.navigation button{width:26px}.home{padding-left:18px;padding-right:18px}.setup-panel{padding:22px}.sheet{width:calc(100% - 30px)}}
+@media(max-width:680px){.browser{grid-template-columns:160px minmax(0,1fr)}.chrome{gap:4px;padding:0 6px}.navigation button{width:26px}.home{padding-left:18px;padding-right:18px}.setup-panel{padding:22px}.sheet{width:calc(100% - 30px)}}
 @media (prefers-reduced-motion:reduce){:global(*){transition:none!important;animation:none!important;scroll-behavior:auto}}
 
 /* Drift chrome: a single graphite frame around the active canvas. */
 .browser{--frame:#202123;--canvas:#191a1c;--control:#292a2c;--raised:#343537;--edge:#303133;--quiet:#a5a7aa;--radius-control:8px;--radius-panel:13px;--bg:var(--canvas);--surface:var(--frame);--surface-2:var(--control);--line:var(--edge);--ink:#edeeef;--muted:var(--quiet);grid-template-columns:178px minmax(0,1fr);grid-template-rows:50px minmax(0,1fr);background:var(--frame)}
-.browser.top{grid-template-rows:50px 38px minmax(0,1fr)}
+.browser.top{grid-template-rows:40px 42px minmax(0,1fr)}
 .browser.compact{grid-template-rows:42px minmax(0,1fr)}
-.browser.top.compact{grid-template-rows:42px 34px minmax(0,1fr)}
+.browser.top.compact{grid-template-rows:36px 38px minmax(0,1fr)}
+.browser.top .tab-zone{grid-row:1}
+.browser.top .chrome{grid-row:2}
+.browser.top.native-frame .caption-drag{flex:1}
 .chrome{gap:9px;padding:0 12px 0 10px;background:var(--frame);border:0}
 .chrome button,.tab-zone button,.text-button{border-radius:var(--radius-control)}
 .chrome button:hover:not(:disabled),.rail-head button:hover,.new-top:hover{background:var(--raised)}
-.chrome .wordmark{width:32px;color:var(--ink)}
-.chrome .wordmark img{width:20px;height:17px}
 .navigation{gap:2px}
 .navigation button{width:30px;height:30px}
 .address{height:33px;gap:8px;background:var(--field);border:1px solid transparent;border-radius:9px;padding-left:10px}
@@ -694,7 +760,7 @@ main.website{overflow:hidden}
 .tab-icon{border-radius:5px;background:var(--raised);color:#d5d7db}
 .tab:not(.active) .tab-icon{background:transparent}
 .close:hover{background:var(--raised)}
-.top .tab-zone{gap:6px;padding:0 10px 6px 0}
+.top .tab-zone{gap:6px;padding:6px 10px 0}
 .top .tab{height:30px}
 main{background:var(--canvas);margin:0 8px 8px 0;border-radius:var(--radius-panel)}
 .top main{margin-left:8px}
@@ -719,8 +785,8 @@ main.website{border-radius:0}
 .setup h1{font-size:30px;letter-spacing:-.03em;margin-bottom:8px}
 .setup-copy{font-size:13px;margin-bottom:22px}
 .layouts{gap:10px}
-.layouts button{align-items:flex-start;gap:11px;padding:12px;background:var(--control);border-color:transparent;border-radius:10px;font-size:13px}
-.layouts button.chosen{border-color:var(--accent);background:var(--raised);color:var(--ink)}
+.layouts button{align-items:flex-start;gap:11px;padding:12px;background:var(--control);border:0;border-radius:10px;font-size:13px}
+.layouts button.chosen{background:var(--raised);color:var(--ink)}
 .layouts button.chosen .diagram{color:var(--accent)}
 .diagram{width:42px;height:28px;border-radius:4px}
 .setup-actions,.shortcut-form{gap:12px}
@@ -777,12 +843,11 @@ main>.notice{z-index:5}
 .settings-sheet,main.website .settings-sheet{
  width:min(640px,calc(100% - 30px));min-width:0;height:min(520px,calc(100% - 28px));
  border:1px solid #44474d;border-radius:14px;box-shadow:0 15px 44px rgb(0 0 0/.30);
- overflow:auto;animation:drift-panel-in 210ms var(--drift-ease) both
+ overflow:auto
 }
-main.website .settings-sheet{box-shadow:none;animation:drift-panel-cover 180ms var(--drift-ease) both}
+main.website .settings-sheet{box-shadow:none}
 .settings-sheet :global(.preferences){min-height:100%}
-.settings-overlay:not(.over-site){background:rgb(10 12 14/.36);animation:drift-fade 180ms ease-out both}
-.shortcut-overlay .shortcut-sheet{animation:drift-panel-in 220ms var(--drift-ease) both}
+.settings-overlay:not(.over-site){background:rgb(10 12 14/.36)}
 .tab{border-radius:9px;transition:background-color 155ms var(--drift-ease),color 130ms ease-out;animation:drift-tab-in 175ms var(--drift-ease) both}
 .tab.active{background:var(--raised);color:var(--ink);box-shadow:none}
 .tab.active .tab-icon{background:transparent;color:var(--accent)}
@@ -792,17 +857,14 @@ main.website .settings-sheet{box-shadow:none;animation:drift-panel-cover 180ms v
 .scene .pin-main b{transition:background-color 140ms ease-out,border-color 140ms ease-out,transform 160ms var(--drift-ease)}
 .scene .pin-main:active b{transform:scale(.93)}
 .notice{animation:drift-reveal 170ms var(--drift-ease) both}
-@keyframes drift-panel-in{from{opacity:.38;transform:translateY(7px) scale(.985)}to{opacity:1;transform:none}}
-@keyframes drift-panel-cover{from{opacity:.61}to{opacity:1}}
-@keyframes drift-fade{from{opacity:0}to{opacity:1}}
 @keyframes drift-tab-in{from{opacity:.45;transform:translateY(3px)}to{opacity:1;transform:none}}
 @keyframes drift-reveal{from{opacity:.65;transform:translateY(3px)}to{opacity:1;transform:none}}
 
 
 /* Minimal toolbar: live navigation lives with the tabs; the address field is on demand. */
 .browser.minimal:not(.address-open){grid-template-rows:minmax(0,1fr)}
-.browser.minimal.top:not(.address-open){grid-template-rows:38px minmax(0,1fr)}
-.browser.minimal.top.compact:not(.address-open){grid-template-rows:34px minmax(0,1fr)}
+.browser.minimal.top:not(.address-open){grid-template-rows:40px minmax(0,1fr)}
+.browser.minimal.top.compact:not(.address-open){grid-template-rows:36px minmax(0,1fr)}
 .browser.minimal .chrome{animation:drift-reveal 165ms var(--drift-ease) both}
 .browser.minimal:not(.top) main,.browser.minimal:not(.top) .tab-zone{margin-top:8px}
 .browser.minimal:not(.top).address-open main,.browser.minimal:not(.top).address-open .tab-zone{margin-top:0}
@@ -842,7 +904,6 @@ main:has(.home.scene){margin-right:8px;margin-bottom:8px;border-radius:var(--rad
  flex-direction:row;align-items:center;justify-content:flex-start;gap:7px;
  height:33px;padding:0 9px;border-radius:8px;font-size:12px;color:#eceef0
 }
-.scene .pin-main{padding-right:31px}
 .scene .quick-add{background:#222428}
 .scene .pin-main:hover,.scene .quick-add:hover{background:#313438}
 .scene .pin-main b{
@@ -855,7 +916,7 @@ main:has(.home.scene){margin-right:8px;margin-bottom:8px;border-radius:var(--rad
 }
 .scene .remove-pin:hover{background:#4a4d52;color:#f5f5f6}
 
-.wordmark img,.setup-brand img{object-fit:contain;aspect-ratio:1;height:auto;display:block}
+.setup-brand img{object-fit:contain;aspect-ratio:1;height:auto;display:block}
 
 .profile-actions{display:flex;align-items:center;gap:5px;flex:none}
 .browser.minimal.top .tab-zone .profile-actions{margin-left:auto}
@@ -872,18 +933,18 @@ main:has(.home.scene){margin-right:8px;margin-bottom:8px;border-radius:var(--rad
 .split-divider{position:absolute;top:0;bottom:0;width:16px;transform:translateX(-50%);z-index:3;cursor:col-resize;touch-action:none;border:0;background:var(--canvas);padding:0;display:grid;place-items:center}
 .split-divider::after{content:'';display:block;height:32px;width:3px;border-radius:2px;background:var(--raised)}
 .split-divider:hover::after,.split-divider:focus-visible::after{background:var(--quiet)}
-.tab-menu{position:fixed;z-index:12;width:220px;display:grid;gap:2px;padding:6px;border-radius:10px;background:var(--frame);border:1px solid var(--edge)}
+.tab-menu{position:fixed;z-index:12;width:220px;display:grid;gap:2px;padding:6px;border-radius:var(--radius-panel,14px);background:var(--panel);border:1px solid var(--edge)}
 .tab-menu button{appearance:none;display:flex;align-items:center;gap:9px;text-align:left;width:100%;min-height:35px;padding:7px 10px;border:0;border-radius:6px;outline:none;box-shadow:none;background:transparent;color:var(--ink);font-size:12px}
 .tab-menu button .icon{width:15px;height:15px;flex:none;color:var(--quiet)}
 .tab-menu button:not(:disabled):hover{background:var(--raised)}
-.tab-menu button:focus-visible{background:var(--raised);color:#fff;outline:none;box-shadow:none}
+.tab-menu button:focus-visible{background:var(--raised);color:var(--ink);outline:none;box-shadow:none}
 @media(forced-colors:active){.tab-menu button:focus-visible{outline:1px solid Highlight;outline-offset:-2px}}
 .tab-menu button:disabled{opacity:.5}
 
 /* Windows caption controls share the existing browser chrome. */
 .caption-buttons{display:flex;align-items:center;gap:2px;flex:none}
 .caption-buttons button,.side-caption .caption-buttons button{appearance:none;width:35px;height:28px;display:grid;place-items:center;padding:0;border:0;border-radius:6px;color:var(--quiet);background:transparent}
-.caption-buttons button svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.2;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+.caption-buttons button svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:1.2;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
 .caption-buttons button:hover,.side-caption .caption-buttons button:hover{background:var(--raised);color:var(--ink)}
 .caption-buttons .caption-close:hover,.side-caption .caption-close:hover{background:#a62e39;color:#fff}
 .caption-buttons button:focus-visible{outline:1px solid currentColor;outline-offset:-2px}
@@ -940,14 +1001,24 @@ main:has(.home.scene){margin-right:8px;margin-bottom:8px;border-radius:var(--rad
 .scene .quick-grid{gap:5px;margin-top:12px;align-items:center}
 .scene .pin{background:transparent}
 .scene .pin-main,.scene .quick-add{height:31px;border-radius:7px;gap:6px;background:var(--control);transition:background-color var(--ui-motion),color var(--ui-motion)}
-.scene .pin-main{padding-inline:6px 28px}
+.scene .pin-main{padding-inline:6px}
 .scene .pin-main:hover,.scene .quick-add:hover{background:var(--raised)}
 .scene .pin-main b,.scene .pin-main:hover b{width:18px;height:18px;border-radius:4px;background:var(--raised)}
+.scene .pin-main b img{grid-area:1/1;z-index:1}
+.scene .pin-main b .pin-fallback{grid-area:1/1;display:grid;place-items:center;max-width:none;z-index:0}
 .scene .pin-main:active b{transform:none}
 .scene .quick-add{padding-inline:8px;width:auto;justify-content:center}
 .scene .quick-add.inline-add{width:31px;padding:0}
 .scene .quick-add .icon,.scene .remove-pin .icon{width:13px;height:13px}
-.scene .remove-pin{top:5px;right:4px}
+.scene .remove-pin{top:50%;left:6px;right:auto;width:18px;height:18px;transform:translateY(-50%);border:0;border-radius:4px;background:#a62e39;color:#fff;opacity:0;pointer-events:none;transition:opacity 120ms ease-out,background-color var(--ui-motion),color var(--ui-motion)}
+.scene .remove-pin:hover{background:#c43b46;color:#fff}
+.scene .pin-main b img,.scene .pin-main b .pin-fallback{transition:opacity 120ms ease-out}
+.scene .pin.remove-visible .pin-main b img,.scene .pin.remove-visible .pin-main b .pin-fallback{opacity:0}
+.scene .pin.remove-visible .remove-pin{opacity:1;pointer-events:auto}
+.scene .pin:focus-within .pin-main b img,.scene .pin:focus-within .pin-main b .pin-fallback{opacity:0}
+.scene .pin:focus-within .remove-pin,.scene .remove-pin:focus-visible{opacity:1;pointer-events:auto}
+.scene .pin-fallback{transition:opacity 120ms ease-out}
+.scene .pin-main b img:not([style*="display: none"])+.pin-fallback{opacity:0}
 .scene .home-options,.scene .wallpaper-actions button,.scene .wallpaper-actions .home-options{background:var(--control);color:#dce0e4;transition:background-color var(--ui-motion),color var(--ui-motion)}
 .scene .home-options:hover,.scene .wallpaper-actions button:hover,.scene .wallpaper-actions .downloads-button[aria-expanded=true]{background:var(--raised);color:var(--ink)}
 .scene .home-options .icon,.scene .wallpaper-actions .icon{width:16px;height:16px}
@@ -958,13 +1029,13 @@ main:has(.home.scene){margin-right:8px;margin-bottom:8px;border-radius:var(--rad
 .shortcut-preview{padding:5px 0;background:transparent;margin-bottom:2px}
 .select-icon{background:var(--control)}
 .select-icon:focus-within,.shortcut-input:focus-visible{outline:1px solid var(--accent);outline-offset:2px}
-.downloads-sheet,.tab-menu{border-radius:10px}
-.tab-menu button{min-height:31px;transition:background-color var(--ui-motion),color var(--ui-motion)}
+.downloads-sheet{border-radius:10px}
+.tab-menu button{min-height:32px;transition:background-color var(--ui-motion),color var(--ui-motion)}
 .split-divider::after{transition:background-color var(--ui-motion)}
 @media(max-width:680px){.chrome{gap:4px;padding-inline:6px}.navigation button{width:26px}}
 @media(forced-colors:active){.address:focus-within,.scene .home-search:focus-within{outline:1px solid Highlight}}
 
-.shortcut-overlay .qr-sheet{max-width:690px;width:min(690px,calc(100% - 24px));padding:0;overscroll-behavior:contain;animation:drift-panel-cover 150ms ease-out both}
+.shortcut-overlay .qr-sheet{max-width:690px;width:min(690px,calc(100% - 24px));padding:0;overscroll-behavior:contain}
 .capture-message{padding:10px 18px 0;margin:0;font-size:12px}
 .zoom-controls{display:flex;align-items:center;gap:4px;margin:3px 2px 0;padding-top:5px;border-top:1px solid var(--edge);color:var(--muted);font-size:12px}
 .zoom-controls span{margin-inline:6px auto}
@@ -978,12 +1049,24 @@ main:has(.home.scene){margin-right:8px;margin-bottom:8px;border-radius:var(--rad
  --sheet:#141414;--card:#0c0c0c;--field:#17191b;--menu:#1f1f1f;--tooltip:#38393c;
 }
 .icon{width:var(--icon-size);height:var(--icon-size);stroke-width:1.8}
-.navigation button,.compact-actions button,.rail-head button,.new-top,.downloads-button{min-width:34px;min-height:34px}
+.navigation button,.compact-actions button,.rail-head button,.new-top{min-width:34px;min-height:34px}
+.downloads-button{min-width:28px;min-height:28px}
 .navigation button{width:34px;height:34px}
+.browser.top .chrome .navigation button,.browser.top .chrome :global(.compact-address),.browser.top .new-top{width:28px;height:28px;min-width:28px;min-height:28px}
 .tab-icon{width:19px;height:19px;border-radius:6px;font-size:11px}
 .tab-icon .icon{width:16px;height:16px}
+.browser.top .tabs .tab:first-child .tab-title{padding-inline-start:4px}
+.tab-icon{position:relative;overflow:visible}
+.tab-icon img{width:100%;height:100%;object-fit:cover;border-radius:inherit}
+.tab-icon.loading img{filter:grayscale(1);opacity:.48}
+.tab-icon.loading::after{content:"";position:absolute;inset:-2px;border:1.25px solid transparent;border-top-color:var(--quiet);border-right-color:color-mix(in srgb,var(--quiet) 38%,transparent);border-radius:50%;animation:tab-icon-spin .8s linear infinite}
+.tab-title{position:relative;z-index:1}
+.tab.loading::before{content:"";position:absolute;z-index:0;inset:0 auto 0 0;width:var(--load-progress);background:color-mix(in srgb,var(--accent) 15%,transparent);border-radius:inherit;transition:width 70ms linear}
+.tab:not(.loading)::before{content:"";position:absolute;z-index:0;inset:0 auto 0 0;width:var(--load-progress);background:color-mix(in srgb,var(--accent) 15%,transparent);border-radius:inherit;animation:tab-load-fade 260ms ease-out forwards}
+@keyframes tab-icon-spin{to{transform:rotate(360deg)}}
+@keyframes tab-load-fade{to{opacity:0}}
+@media(prefers-reduced-motion:reduce){.tab-icon.loading::after{animation-duration:2.4s}.tab.loading::before{transition:none}}
 .close .icon{width:15px;height:15px}
-.caption-buttons button svg{width:16px;height:16px;stroke-width:1.6}
 .setup-panel,.shortcut-sheet,.settings-sheet,.downloads-sheet,.tab-menu{border-radius:var(--radius-panel)}
 .shortcut-preview{border-radius:var(--radius-card)}
 .primary,.create-button,.select-icon,.shortcut-input{border-radius:var(--radius-control)}
