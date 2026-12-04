@@ -1,6 +1,8 @@
 <script lang="ts">
  import {onDestroy} from 'svelte';
  import {cropRegion,scanLink} from './page-tools.mjs';
+ import {tooltip} from './tooltip';
+ import Icon from './Icon.svelte';
  export let snapshot:Blob|null=null;
  export let onOpen:(url:string)=>void;
  export let onClose:()=>void;
@@ -79,7 +81,7 @@
 </script>
 
 <section class="scan" aria-label="Scan QR code">
- <header><h1>Scan QR code</h1><button class="close" type="button" aria-label="Close QR scanner" on:click={onClose}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header>
+ <header><h1>Scan QR code</h1><button class="close" type="button" aria-label="Close QR scanner" use:tooltip={'Close'} on:click={onClose}><Icon name="close" size={15}/></button></header>
  <p>{url?'Drag around a QR code, or scan the whole image.':'Choose an image containing a QR code.'} Images stay on this device.</p>
  {#if url}
   <div class="preview">
@@ -110,10 +112,10 @@
  header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:5px}
  h1{margin:0;font-size:19px;line-height:1.3;letter-spacing:-.02em}
  p{margin:0 0 12px;color:var(--muted);font-size:12px}
- svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}
  button,.file{position:relative;display:inline-flex;align-items:center;justify-content:center;height:30px;padding:0 10px;border:0;border-radius:6px;background:var(--raised);color:var(--ink);font-size:12px;cursor:pointer}
  button:not(:disabled):hover,.file:hover{background:#45484d}
  .close{width:28px;height:28px;padding:0;background:transparent}
+ .close:not(:disabled):hover{background:#a62e39;color:#fff}
  .file input{position:absolute;inset:0;width:100%;opacity:0;cursor:pointer}
  .file:focus-within{outline:1px solid var(--accent);outline-offset:2px}
  .preview{display:grid;justify-items:center;margin-bottom:12px;background:#17191b;border-radius:8px;overflow:hidden}

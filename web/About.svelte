@@ -1,6 +1,7 @@
 <script lang="ts">
  import {onMount,onDestroy} from 'svelte';
  import appIcon from './drift-icon.png';
+ import Icon from './Icon.svelte';
  import {invoke} from '@tauri-apps/api/core';
  import {check,type Update} from '@tauri-apps/plugin-updater';
  type Info={version:string,configured:boolean};
@@ -41,7 +42,7 @@
  <button on:click={install} disabled={phase==='installing'}>{phase==='installing'?'Updating…':'Install update'}</button>
  {:else}
  <button on:click={checkNow} disabled={!info||phase==='checking'}>
- <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4v6h-6M4 20v-6h6M5 10a7 7 0 0 1 11-5l4 5M4 14l4 5a7 7 0 0 0 11-5"/></svg>
+ <Icon name="updates" size={14}/>
  {phase==='checking'?'Checking…':'Check for updates'}
  </button>
  {/if}
@@ -58,7 +59,6 @@
  .about-updates{display:flex;align-items:center;flex-direction:column;gap:10px;padding:0 8px;text-align:center}
  small{font-size:12px;color:var(--settings-muted);line-height:1.4}
  button{display:inline-flex;align-items:center;gap:7px;min-height:33px;padding:0 12px;border:0;border-radius:8px;background:var(--settings-selected);color:var(--settings-ink);white-space:nowrap;font-size:12px;cursor:pointer}
- button svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
  button:hover:not(:disabled){background:var(--settings-hover)}
  button:focus-visible{outline:1px solid var(--settings-focus);outline-offset:2px}
  button:disabled{opacity:.6;cursor:default}

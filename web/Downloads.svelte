@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { tooltip } from './tooltip';
+  import Icon from './Icon.svelte';
   type Download = {
     id: number;
     name: string;
@@ -37,13 +39,13 @@
 <section class="downloads" aria-labelledby="downloads-heading">
   <header>
     <h2 id="downloads-heading">Downloads</h2>
-    <button class="close" type="button" aria-label="Close downloads" title="Close downloads" onclick={onDismiss}>×</button>
+    <button class="close" type="button" aria-label="Close downloads" use:tooltip={'Close downloads'} onclick={onDismiss}><Icon name="close" size={14}/></button>
   </header>
   {#if entries.length}
     <ul>
       {#each entries as entry (entry.id)}
         <li>
-          <div class="name" title={entry.name}>{entry.name}</div>
+          <div class="name" use:tooltip={entry.name}>{entry.name}</div>
           <div class="status">{status(entry)}</div>
           {#if entry.state === 'in_progress'}
             {#if entry.total_bytes && entry.total_bytes > 0}
@@ -65,7 +67,8 @@
   header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 10px 9px 16px; }
   h2 { margin: 0; font-size: 14px; line-height: 1.3; font-weight: 650; letter-spacing: -.015em; }
   .close { display: grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted, #aab0b6); cursor: pointer; }
-  .close:hover, .close:focus-visible { background: var(--raised, #303338); color: var(--ink, #eff0f2); }
+  .close:hover { background: #a62e39; color: #fff; }
+  .close:focus-visible { background: var(--raised, #303338); color: var(--ink, #eff0f2); }
   .close:focus-visible { outline: 1px solid var(--muted, #aab0b6); outline-offset: -2px; }
   ul { list-style: none; margin: 0; padding: 3px 0 6px; border-top: 1px solid var(--line, #373a3f); max-block-size: min(350px, 55dvh); overflow-y: auto; overscroll-behavior: contain; scrollbar-color: #53585f transparent; scrollbar-width: thin; }
   li { padding: 10px 0; margin: 0 16px; }
